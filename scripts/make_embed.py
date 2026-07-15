@@ -15,9 +15,11 @@ Usage (two shells):
     .venv/bin/pip install playwright && .venv/bin/playwright install chromium
     .venv/bin/python scripts/make_embed.py --out embed/index.html   # shell 2
 
-A frozen page only knows the interactions baked here. Dragging a slider to a value
-that was not baked shows an honest "no model behind it" message rather than a fake
-number, so keep the driven interactions and the presets in sync.
+A frozen page can only replay what is baked here. The mixer sweep lets its slider
+snap to the nearest baked point instead of dead-ending; every other control that
+would feed the model a *new* input is disabled in the frozen UI and marked "needs
+model", so a reader never hits a dead-end. Keep the driven interactions and the
+presets in sync with whatever the frozen UI leaves live.
 """
 from __future__ import annotations
 
@@ -36,11 +38,13 @@ except ImportError:
 # Presets as they render in the UI. Index 0 is the default that auto-runs on load.
 PRESETS = ["light it up", "shape it", "break it", "remix it", "erase it", "analogy"]
 
-# The signature mixer move for "remix it": its tracked concepts are Italy, Japan,
-# France -> sliders 0, 1, 2. Pull Italy to 0, push Japan to 1; the answer walks
-# euro -> yen. Each (index, value) is applied and allowed to settle, so both the
-# Italy=0 and the Japan=1 endpoints are baked.
-REMIX_DRAG = [(0, 0.0), (1, 1.0)]
+# The "remix it" mixer bakes a *sweep*, not just the two endpoints, so the frozen
+# slider feels live: the page snaps any in-between value to the nearest baked point
+# (see nearestFrozen() in the UI). MIX_STEPS points along the signature move (Italy
+# down, Japan up) plus MIX_STEPS points sweeping each slider alone, so single-slider
+# drags snap cleanly too. Its tracked concepts are Italy, Japan, France -> sliders
+# 0, 1, 2. Raise MIX_STEPS for a smoother frozen mixer at the cost of more baking.
+MIX_STEPS = 16
 
 
 def session_size(page) -> int:
@@ -80,6 +84,44 @@ def drive_slider(page, index: int, value: float) -> None:
     )
 
 
+def read_sliders(page):
+    """Current values of every range input on the page, in DOM order."""
+    return page.evaluate(
+        "() => Array.from(document.querySelectorAll('input.slider')).map(s => Number(s.value))")
+
+
+def bake_mixer(page) -> None:
+    """Bake a sweep of the 'remix it' mixer so the frozen slider snaps smoothly.
+
+    The tool seeds each slider at that concept's current shadow (Italy high, Japan
+    ~0). We sweep the signature move -- Italy down to 0 while Japan rises to 1 --
+    then sweep each slider alone across its range, so both the headline drag and any
+    single-slider drag land on a real, baked point rather than a dead-end. The last
+    range input on the page is the injection bench's alpha slider, not a mixer one.
+    """
+    rest = read_sliders(page)
+    mix_n = len(rest) - 1
+    if mix_n < 2:
+        print("  ! remix mixer: <2 mixer sliders found, skipping sweep", file=sys.stderr)
+        return
+    r0, r1 = rest[0], rest[1]
+
+    def set_and_settle(vals: dict, label: str) -> None:
+        for i, v in vals.items():
+            drive_slider(page, i, round(v, 3))
+        settle(page, label)
+
+    # signature move: Italy rest->0 while Japan rest->1 (France stays at its rest)
+    for i in range(MIX_STEPS + 1):
+        t = i / MIX_STEPS
+        set_and_settle({0: r0 * (1 - t), 1: r1 + (1 - r1) * t}, f"mix path t={t:.2f}")
+    # each slider alone across 0..2.5, the others returned to their rest
+    base = {k: rest[k] for k in range(mix_n)}
+    for idx in range(mix_n):
+        for j in range(MIX_STEPS + 1):
+            set_and_settle({**base, idx: 2.5 * j / MIX_STEPS}, f"mix s{idx}={2.5 * j / MIX_STEPS:.2f}")
+
+
 def verify(page, out_url: str) -> None:
     """Load the frozen page and confirm every preset replays with no model behind it."""
     page.goto(out_url, wait_until="networkidle")
@@ -91,6 +133,15 @@ def verify(page, out_url: str) -> None:
         if miss:
             sys.exit(f"FROZEN VERIFY FAILED: preset '{name}' hit an un-baked interaction")
         print(f"  ok  {name}")
+
+    # the mixer must snap to a baked point, not dead-end, at an un-baked value
+    page.get_by_role("button", name="remix it", exact=True).first.click()
+    page.wait_for_timeout(1200)
+    drive_slider(page, 0, 0.37)          # an Italy value between baked points
+    page.wait_for_timeout(800)
+    if page.get_by_text("no model behind it").count():
+        sys.exit("FROZEN VERIFY FAILED: mixer drag hit an un-baked interaction")
+    print("  ok  mixer drag snaps to nearest baked point")
 
 
 def main() -> None:
@@ -124,9 +175,7 @@ def main() -> None:
             page.get_by_role("button", name=name, exact=True).first.click()
             settle(page, name)
             if name == "remix it":
-                for idx, val in REMIX_DRAG:
-                    drive_slider(page, idx, val)
-                    settle(page, f"remix drag s{idx}={val}")
+                bake_mixer(page)
             print(f"  baked  {name}")
 
         total = session_size(page)
