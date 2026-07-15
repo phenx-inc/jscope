@@ -149,8 +149,15 @@ runs anywhere — a static page, no GPU, no server, droppable into a blog `<ifra
 The mechanism is built in. **Freeze session** (button, top-right) bakes every
 response you have looked at into `window.__JSCOPE_FROZEN__` inside a standalone copy
 of the same `index.html`; the frozen page looks answers up by the exact key the live
-page used and never touches the network. A frozen page only knows what you clicked —
-anything else it says so, rather than pretending.
+page used and never touches the network.
+
+A frozen page can only replay what was baked, and it is honest about that. The
+presets, the ignition grid, the concept trajectory, and the vector mixer stay fully
+interactive — the mixer snaps each slider to the nearest baked point, so its euro→yen
+walk feels live. Every other control (editing the prompt, the logit-lens toggle,
+picking cells, the injection bench, the α sweep) would feed the model a *new* input,
+so the frozen UI disables it and marks it **needs model** rather than dead-ending or
+inventing a number.
 
 A pre-baked tour of the six presets ships at **[`embed/index.html`](embed/)** — open
 it directly, or iframe it. To regenerate it (after changing presets, or to bake your
@@ -164,9 +171,9 @@ HF_HUB_DISABLE_XET=1 .venv/bin/python server.py
 .venv/bin/python scripts/make_embed.py --out embed/index.html
 ```
 
-`make_embed.py` opens the real UI, clicks through each preset (and performs the
-mixer's euro→yen drag), then writes the frozen page — so every baked number is one
-the live model actually produced. Running the full 4B model *in the browser* (via
+`make_embed.py` opens the real UI, clicks through each preset (and sweeps the mixer
+so its frozen slider snaps smoothly), then writes the frozen page — so every baked
+number is one the live model actually produced. Running the full 4B model *in the browser* (via
 WebGPU) is possible in principle but means multiple GB of download, which is why the
 frozen-slice approach is the practical one for the web.
 
