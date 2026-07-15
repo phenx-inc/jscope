@@ -1,0 +1,8 @@
+torch
+transformers>=5.5
+numpy
+fastapi
+uvicorn[standard]
+
+# The Jacobian lens reference implementation (not on PyPI):
+#   pip install git+https://github.com/anthropics/jacobian-lens
